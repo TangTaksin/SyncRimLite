@@ -1,0 +1,78 @@
+name: Build and Release
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - 'v*'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore SyncRimLite.csproj
+
+      - name: Build Release
+        run: dotnet build SyncRimLite.csproj -c Release --no-restore
+
+      - name: Publish and package artifacts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = ($env:GITHUB_REF_NAME -replace '[^a-zA-Z0-9._-]', '-')
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+
+          dotnet publish SyncRimLite.csproj -c Release -r win-x64 --no-self-contained `
+            -p:DebugType=none -p:DebugSymbols=false -o publish/net10
+          Compress-Archive -Path "publish/net10/*" -DestinationPath "dist/SyncRimLite-$tag-win-x64-net10.zip" -Force
+
+          dotnet publish SyncRimLite.csproj -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:DebugType=none -p:DebugSymbols=false -o publish/standalone
+          Compress-Archive -Path "publish/standalone/*" -DestinationPath "dist/SyncRimLite-$tag-win-x64-standalone.zip" -Force
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SyncRimLite-win-x64
+          path: dist/*.zip
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: SyncRimLite-win-x64
+          path: dist
+
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = Get-ChildItem -Path dist -Filter *.zip | ForEach-Object { $_.FullName }
+          gh release create "$env:GITHUB_REF_NAME" $files --title "SyncRimLite $env:GITHUB_REF_NAME" --generate-notes
