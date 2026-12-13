@@ -74,5 +74,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $files = Get-ChildItem -Path dist -Filter *.zip | ForEach-Object { $_.FullName }
-          gh release create "$env:GITHUB_REF_NAME" $files --title "SyncRimLite $env:GITHUB_REF_NAME" --generate-notes
+          $files = @(Get-ChildItem -Path dist -Filter *.zip -Recurse | ForEach-Object { $_.FullName })
+          if ($files.Count -eq 0) { throw "No release zip files found in dist/" }
+          Write-Host "Uploading release assets:"
+          $files | ForEach-Object { Write-Host " - $_" }
+          gh release create "$env:GITHUB_REF_NAME" $files `
+            --repo "$env:GITHUB_REPOSITORY" `
+            --title "SyncRimLite $env:GITHUB_REF_NAME" `
+            --generate-notes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
