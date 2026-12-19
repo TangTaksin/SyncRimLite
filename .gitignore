@@ -1,34 +1,15 @@
-# Build & publish outputs
-bin/
-obj/
+# Rust build artifacts
+target/
 dist/
-publish/
 out/
 artifacts/
-[Dd]ebug/
-[Rr]elease/
-x64/
-x86/
 
-# Visual Studio / IDEs
+# IDEs
 .vs/
 .vscode/
 .idea/
-*.suo
-*.user
-*.userosscache
-*.sln.docstates
-*.DotSettings.user
 
-# NuGet / packages
-packages/
-*.nupkg
-*.snupkg
-project.lock.json
-project.fragment.lock.json
-
-# Test results, logs, temp
-TestResults/
+# Logs & temp
 *.log
 *.tmp
 *.bak

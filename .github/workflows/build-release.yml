@@ -20,32 +20,25 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup .NET 10
-        uses: actions/setup-dotnet@v4
+      - name: Setup Rust (MSVC)
+        uses: dtolnay/rust-toolchain@stable
         with:
-          dotnet-version: '10.0.x'
+          targets: x86_64-pc-windows-msvc
 
-      - name: Restore dependencies
-        run: dotnet restore SyncRimLite.csproj
+      - name: Run unit tests
+        run: cargo test --target x86_64-pc-windows-msvc
 
       - name: Build Release
-        run: dotnet build SyncRimLite.csproj -c Release --no-restore
+        run: cargo build --release --target x86_64-pc-windows-msvc
 
-      - name: Publish and package artifacts
+      - name: Package release artifact
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = ($env:GITHUB_REF_NAME -replace '[^a-zA-Z0-9._-]', '-')
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-
-          dotnet publish SyncRimLite.csproj -c Release -r win-x64 --no-self-contained `
-            -p:DebugType=none -p:DebugSymbols=false -o publish/net10
-          Compress-Archive -Path "publish/net10/*" -DestinationPath "dist/SyncRimLite-$tag-win-x64-net10.zip" -Force
-
-          dotnet publish SyncRimLite.csproj -c Release -r win-x64 --self-contained true `
-            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
-            -p:DebugType=none -p:DebugSymbols=false -o publish/standalone
-          Compress-Archive -Path "publish/standalone/*" -DestinationPath "dist/SyncRimLite-$tag-win-x64-standalone.zip" -Force
+          Compress-Archive -Path "target/x86_64-pc-windows-msvc/release/SyncRimLite.exe" `
+            -DestinationPath "dist/SyncRimLite-$tag-win-x64.zip" -Force
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
