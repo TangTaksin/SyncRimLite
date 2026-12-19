@@ -2,7 +2,7 @@
 
 A lightweight, native Windows ambient monitor backlight controller for **ROBOBLOQ SyncLight** USB LED strips (`VID: 1A86`, `PID: FE07`).
 
-Built with C# (.NET 10) and WinForms using direct DXGI Desktop Duplication, WASAPI audio loopback, and Win32 overlapped USB HID communication — designed to stay minimal in RAM/CPU usage while running quietly in the System Tray.
+Built in **Rust** with `egui` (`eframe`), direct DXGI Desktop Duplication, WASAPI audio loopback, and Win32 overlapped USB HID communication — compiling to a single native Windows binary with minimal RAM/CPU usage while running quietly in the System Tray.
 
 ---
 
@@ -14,13 +14,13 @@ Built with C# (.NET 10) and WinForms using direct DXGI Desktop Duplication, WASA
   - Smooth **Black Bar Detection** for ultrawide / letterboxed movies.
   - Real-time tuning for **Smoothing**, **Saturation**, **Gamma**, **Brightness**, and edge **Sample Depth**.
 - **Static Color**
-  - RGB sliders, hex display, native Windows color wheel, and **10 curated ambient presets** (*Warm Lamp*, *Sunset*, *Cyber Cyan*, *Sakura*, *Neon Violet*, *Gaming Red*, *Emerald*, *Ocean*, *Soft Gold*, *Daylight*).
+  - Color picker, RGB sliders, hex display, and **10 curated ambient presets** (*Warm Lamp*, *Sunset*, *Cyber Cyan*, *Sakura*, *Neon Violet*, *Gaming Red*, *Emerald*, *Ocean*, *Soft Gold*, *Daylight*).
 - **Built-in Effects**
   - 6 procedural animations with adjustable speed: *Rainbow Wave*, *Breathing*, *Sunset Glow*, *Cyber Neon*, *Warm Fire*, and *Ocean Pulse*.
 - **Audio Reactive**
   - System audio visualization via **WASAPI loopback** with adjustable sensitivity: *Spectrum Edge (32-Band FFT)*, *Bass Pulse Glow*, and *Symmetric VU Meter*.
 - **Lightweight & Hardware-Friendly**
-  - Zero-allocation Run-Length Encoded (`SC` / `RB`) HID frame packing to minimize USB traffic.
+  - Run-Length Encoded (`SC` / `RB`) HID frame packing to minimize USB traffic.
   - Dirty-frame skipping (`Static Color` and `Off` modes consume ~0% CPU when idle).
   - Optional **USB 500mA Power Limiter** (caps `R + G + B` sum to `255` to protect standard USB 2.0 ports).
   - Supports **1–254 LEDs**, configurable per-edge LED counts, **CW / CCW** strip direction, and **RGB wire order** (`RGB`, `RBG`, `GRB`, `GBR`, `BRG`, `BGR`).
@@ -67,21 +67,14 @@ SyncRimLite.exe --self-test   # Probe HID device, DXGI availability, protocol pa
 ## Requirements & Building from Source
 
 - **OS:** Windows 10 / Windows 11 (x64)
-- **SDK:** [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (for building from source)
+- **Toolchain:** [Rust](https://rustup.rs/) (`x86_64-pc-windows-msvc` with Visual Studio C++ Build Tools, or `x86_64-pc-windows-gnu` with MinGW-w64)
 
 ### Build & Run
 
 ```powershell
-dotnet build -c Release SyncRimLite.csproj
-dotnet run -c Release --project SyncRimLite.csproj
-```
-
-### Publish Standalone Single-File Executable
-
-```powershell
-dotnet publish SyncRimLite.csproj -c Release -r win-x64 --self-contained true `
-  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
-  -p:DebugType=none -p:DebugSymbols=false -o publish/standalone
+cargo test
+cargo build --release
+.\target\release\SyncRimLite.exe
 ```
 
 ---
@@ -94,7 +87,7 @@ Settings are automatically saved to:
 %AppData%\SyncRimLite\config.json
 ```
 
-If an earlier `%AppData%\SyncLightLite\config.json` configuration or Windows Startup entry exists, SyncRimLite automatically migrates it on first launch.
+Configuration files from earlier C# versions (`%AppData%\SyncRimLite\config.json` or `%AppData%\SyncLightLite\config.json`) are fully compatible and automatically loaded/migrated on first launch.
 
 ---
 
