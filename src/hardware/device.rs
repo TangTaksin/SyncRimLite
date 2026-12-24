@@ -56,8 +56,52 @@ impl ConnectionState {
     }
 }
 
+/// Physical buttons on ROBOBLOQ / YOOGOO inline USB HID controllers (`0xF1` report).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HardwareButton {
+    /// Inline controller 'M' (Mode) button
+    Mode,
+    /// Inline controller Power button
+    Power,
+    /// Inline controller Music note button
+    Music,
+    /// Fallback for other firmware versions that emit a generic `0xF1` button event
+    Generic,
+}
+
+// Firmware 1.8.2 (`VID:1A86 PID:FE07`, Product `000501`) sends an 8-byte stack packet
+// (`RB 08 00 F1 00 00 00`) inside a 64-byte HID report; bytes 24..28 contain the MCU
+// caller return address (little-endian), which uniquely identifies each physical button.
+const FW182_LR_POWER_PRIMARY: u32 = 0x0000_492C;
+const FW182_LR_POWER_ALT: u32 = 0x0000_4954;
+const FW182_LR_MUSIC: u32 = 0x0000_4D94;
+const FW182_LR_MODE: u32 = 0x0000_4E60;
+
+pub fn decode_hardware_button(payload: &[u8]) -> Option<HardwareButton> {
+    if payload.len() <= 6 || payload[0] != b'R' || payload[1] != b'B' || payload[4] != 0xF1 {
+        return None;
+    }
+
+    if payload.len() >= 28
+        && payload[2] == 0x08
+        && payload[5] == 0x00
+        && payload[6] == 0x00
+        && payload[7] == 0x00
+    {
+        let caller_lr = u32::from_le_bytes([payload[24], payload[25], payload[26], payload[27]]);
+        return Some(match caller_lr {
+            FW182_LR_MODE => HardwareButton::Mode,
+            FW182_LR_POWER_PRIMARY | FW182_LR_POWER_ALT => HardwareButton::Power,
+            FW182_LR_MUSIC => HardwareButton::Music,
+            _ => HardwareButton::Generic,
+        });
+    }
+
+    Some(HardwareButton::Generic)
+}
+
 type ConnCallback = Box<dyn Fn(bool) + Send + Sync>;
-type ButtonCallback = Box<dyn Fn(bool) + Send + Sync>;
+type ButtonCallback = Box<dyn Fn(HardwareButton) + Send + Sync>;
 
 pub struct SyncLightDevice {
     protocol: SyncLightProtocol,
@@ -92,7 +136,7 @@ impl SyncLightDevice {
         }
     }
 
-    pub fn set_on_button_pressed<F: Fn(bool) + Send + Sync + 'static>(&self, cb: F) {
+    pub fn set_on_button_pressed<F: Fn(HardwareButton) + Send + Sync + 'static>(&self, cb: F) {
         if let Ok(mut guard) = self.on_button_pressed.lock() {
             *guard = Some(Box::new(cb));
         }
@@ -341,12 +385,14 @@ impl SyncLightDevice {
         if !self.is_connected() {
             return;
         }
-        let off_pkt = self.protocol.build_turn_off_light();
-        let _ = self.send_raw(&off_pkt);
+        // Clear LEDs to black first (older fw compatibility), then send 0x97 (fw >= 1.8.0)
+        // last so the controller remains in its hardware OFF state.
         let black_pkt = self
             .protocol
             .build_solid_color_section(RgbColor::BLACK, lamps_amount);
         let _ = self.send_raw(&black_pkt);
+        let off_pkt = self.protocol.build_turn_off_light();
+        let _ = self.send_raw(&off_pkt);
     }
 }
 
@@ -452,11 +498,10 @@ fn read_loop(
         }
 
         // Hardware controller button event (0xF1 = 241)
-        if is_rb && payload[4] == 241 && payload_len > 6 {
-            let pressed_state = payload[6] != 0;
+        if let Some(button) = decode_hardware_button(payload) {
             if let Ok(guard) = on_button.lock() {
                 if let Some(cb) = guard.as_ref() {
-                    cb(pressed_state);
+                    cb(button);
                 }
             }
         }
@@ -473,4 +518,59 @@ fn read_loop(
         let _ = CloseHandle(event);
     }
     connected.store(false, Ordering::Release);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_fw182_button_payload(caller_lr: u32) -> Vec<u8> {
+        let mut p = vec![0u8; 64];
+        p[0] = b'R';
+        p[1] = b'B';
+        p[2] = 0x08;
+        p[3] = 0x00;
+        p[4] = 0xF1;
+        p[24..28].copy_from_slice(&caller_lr.to_le_bytes());
+        p
+    }
+
+    #[test]
+    fn decodes_fw182_three_button_signatures() {
+        assert_eq!(
+            decode_hardware_button(&make_fw182_button_payload(0x0000_4E60)),
+            Some(HardwareButton::Mode)
+        );
+        assert_eq!(
+            decode_hardware_button(&make_fw182_button_payload(0x0000_492C)),
+            Some(HardwareButton::Power)
+        );
+        assert_eq!(
+            decode_hardware_button(&make_fw182_button_payload(0x0000_4954)),
+            Some(HardwareButton::Power)
+        );
+        assert_eq!(
+            decode_hardware_button(&make_fw182_button_payload(0x0000_4D94)),
+            Some(HardwareButton::Music)
+        );
+    }
+
+    #[test]
+    fn falls_back_to_generic_for_other_f1_packets() {
+        assert_eq!(
+            decode_hardware_button(&make_fw182_button_payload(0x0000_1234)),
+            Some(HardwareButton::Generic)
+        );
+        let short_f1 = [b'R', b'B', 0x08, 0x00, 0xF1, 0x00, 0x01, 0x00];
+        assert_eq!(
+            decode_hardware_button(&short_f1),
+            Some(HardwareButton::Generic)
+        );
+    }
+
+    #[test]
+    fn ignores_non_button_packets() {
+        let info_reply = [b'R', b'B', 0x19, 0x01, 0x82, 0x00, 0x05, 0x01];
+        assert_eq!(decode_hardware_button(&info_reply), None);
+    }
 }

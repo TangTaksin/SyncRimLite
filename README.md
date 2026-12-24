@@ -24,7 +24,7 @@ Built in **Rust** with `egui` (`eframe`), direct DXGI Desktop Duplication, WASAP
   - Dirty-frame skipping (`Static Color` and `Off` modes consume ~0% CPU when idle).
   - Optional **USB 500mA Power Limiter** (caps `R + G + B` sum to `255` to protect standard USB 2.0 ports).
   - Supports **1–254 LEDs**, configurable per-edge LED counts, **CW / CCW** strip direction, and **RGB wire order** (`RGB`, `RBG`, `GRB`, `GBR`, `BRG`, `BGR`).
-  - Supports the physical sync button on the hardware controller.
+  - Supports the 3-button physical inline controller (`M` cycles Screen Sync / Static / Effects, `Power` toggles OFF / ON to Static Color, `Music` switches to Audio Reactive and cycles visualizers).
 - **Windows Integration**
   - System Tray icon with quick mode switching and live LED monitor preview when open.
   - **Auto Sleep** turns LEDs off automatically when the display powers down, session locks, or PC suspends.

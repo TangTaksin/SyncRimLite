@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -10,8 +10,8 @@ use crate::capture::{
     WasapiAudioCapturer,
 };
 use crate::engine::custom_effects::{render_audio, render_effect};
-use crate::hardware::{DeviceInfo, SyncLightDevice};
-use crate::models::{AppConfig, LightMode, RgbColor};
+use crate::hardware::{DeviceInfo, HardwareButton, SyncLightDevice};
+use crate::models::{AppConfig, AudioVisualizerKind, LightMode, RgbColor};
 
 struct ScheduleState {
     is_schedule_off: bool,
@@ -32,6 +32,24 @@ struct SharedState {
     using_dxgi: AtomicBool,
     fps_x10: AtomicU32,
     running: AtomicBool,
+    wake_lock: Mutex<()>,
+    wake_cv: Condvar,
+}
+
+impl SharedState {
+    fn mark_dirty(&self) {
+        let _guard = self.wake_lock.lock().unwrap();
+        self.dirty.store(true, Ordering::Release);
+        self.wake_cv.notify_all();
+    }
+
+    fn wait_until_dirty_or_timeout(&self, timeout: Duration) {
+        let guard = self.wake_lock.lock().unwrap();
+        if self.dirty.load(Ordering::Acquire) || !self.running.load(Ordering::Acquire) {
+            return;
+        }
+        let _ = self.wake_cv.wait_timeout(guard, timeout);
+    }
 }
 
 pub struct LightEngine {
@@ -60,6 +78,8 @@ impl LightEngine {
             using_dxgi: AtomicBool::new(false),
             fps_x10: AtomicU32::new(0),
             running: AtomicBool::new(false),
+            wake_lock: Mutex::new(()),
+            wake_cv: Condvar::new(),
         });
 
         let engine = Arc::new(Self {
@@ -71,16 +91,16 @@ impl LightEngine {
         let shared_conn = Arc::clone(&shared);
         device.set_on_connection_changed(move |connected| {
             if connected {
-                shared_conn.dirty.store(true, Ordering::Release);
                 shared_conn.tail_cleared.store(false, Ordering::Release);
+                shared_conn.mark_dirty();
             }
         });
 
-        // Hardware sync button callback
+        // Hardware controller physical button callback
         let engine_btn = Arc::downgrade(&engine);
-        device.set_on_button_pressed(move |_| {
+        device.set_on_button_pressed(move |button| {
             if let Some(eng) = engine_btn.upgrade() {
-                eng.toggle_screen_sync();
+                eng.handle_hardware_button(button);
             }
         });
 
@@ -150,28 +170,76 @@ impl LightEngine {
                 cfg.save();
             }
         }
-        self.shared.dirty.store(true, Ordering::Release);
+        self.shared.mark_dirty();
+    }
+
+    pub fn handle_hardware_button(&self, button: HardwareButton) {
+        match button {
+            HardwareButton::Power => self.toggle_power(),
+            HardwareButton::Mode => self.cycle_hardware_mode(),
+            HardwareButton::Music => self.press_hardware_music(),
+            HardwareButton::Generic => self.toggle_screen_sync(),
+        }
+    }
+
+    pub fn cycle_hardware_mode(&self) {
+        {
+            let mut cfg = self.shared.config.lock().unwrap();
+            let mut sched = self.shared.schedule.lock().unwrap();
+            let was_schedule_off = sched.is_schedule_off;
+            if was_schedule_off {
+                sched.manual_override = true;
+                sched.is_schedule_off = false;
+                self.shared.is_schedule_off.store(false, Ordering::Release);
+            }
+            cfg.mode = next_hardware_mode(cfg.mode, was_schedule_off);
+            cfg.last_active_mode = cfg.mode;
+            cfg.save();
+        }
+        self.shared.reset_smoothing.store(true, Ordering::Release);
+        self.shared.mark_dirty();
+    }
+
+    pub fn press_hardware_music(&self) {
+        {
+            let mut cfg = self.shared.config.lock().unwrap();
+            let mut sched = self.shared.schedule.lock().unwrap();
+            let was_schedule_off = sched.is_schedule_off;
+            if was_schedule_off {
+                sched.manual_override = true;
+                sched.is_schedule_off = false;
+                self.shared.is_schedule_off.store(false, Ordering::Release);
+            }
+            if was_schedule_off || cfg.mode != LightMode::AudioReactive {
+                cfg.mode = LightMode::AudioReactive;
+                cfg.last_active_mode = LightMode::AudioReactive;
+            } else {
+                cfg.audio_kind = next_audio_visualizer(cfg.audio_kind);
+            }
+            cfg.save();
+        }
+        self.shared.reset_smoothing.store(true, Ordering::Release);
+        self.shared.mark_dirty();
     }
 
     pub fn toggle_power(&self) {
         {
             let mut cfg = self.shared.config.lock().unwrap();
             let mut sched = self.shared.schedule.lock().unwrap();
-            if sched.is_schedule_off || cfg.mode == LightMode::Off {
+            let next = next_power_toggle_mode(cfg.mode, sched.is_schedule_off);
+            if next != LightMode::Off {
                 sched.manual_override = sched.is_schedule_off;
                 sched.is_schedule_off = false;
                 self.shared.is_schedule_off.store(false, Ordering::Release);
-                cfg.mode = if cfg.last_active_mode == LightMode::Off {
-                    LightMode::ScreenSync
-                } else {
-                    cfg.last_active_mode
-                };
+                cfg.mode = next;
+                cfg.last_active_mode = next;
             } else {
                 cfg.mode = LightMode::Off;
             }
             cfg.save();
         }
-        self.shared.dirty.store(true, Ordering::Release);
+        self.shared.reset_smoothing.store(true, Ordering::Release);
+        self.shared.mark_dirty();
     }
 
     pub fn toggle_screen_sync(&self) {
@@ -192,7 +260,7 @@ impl LightEngine {
             cfg.save();
         }
         self.shared.reset_smoothing.store(true, Ordering::Release);
-        self.shared.dirty.store(true, Ordering::Release);
+        self.shared.mark_dirty();
     }
 
     pub fn toggle_audio_reactive(&self) {
@@ -213,7 +281,7 @@ impl LightEngine {
             cfg.save();
         }
         self.shared.reset_smoothing.store(true, Ordering::Release);
-        self.shared.dirty.store(true, Ordering::Release);
+        self.shared.mark_dirty();
     }
 
     pub fn set_sleeping(&self, sleeping: bool) {
@@ -223,7 +291,7 @@ impl LightEngine {
         }
         let prev = self.shared.is_sleeping.swap(sleeping, Ordering::AcqRel);
         if prev != sleeping {
-            self.shared.dirty.store(true, Ordering::Release);
+            self.shared.mark_dirty();
             if sleeping && self.shared.device.is_connected() {
                 let total = self.shared.config.lock().unwrap().total_leds();
                 self.shared.device.turn_off(total);
@@ -244,7 +312,11 @@ impl LightEngine {
     }
 
     pub fn stop_and_turn_off(&self) {
-        self.shared.running.store(false, Ordering::Release);
+        {
+            let _guard = self.shared.wake_lock.lock().unwrap();
+            self.shared.running.store(false, Ordering::Release);
+            self.shared.wake_cv.notify_all();
+        }
         let handle = self.worker.lock().unwrap().take();
         if let Some(jh) = handle {
             let _ = jh.join();
@@ -333,7 +405,7 @@ fn run_loop(shared: Arc<SharedState>) {
                 }
             }
             shared.fps_x10.store(0, Ordering::Relaxed);
-            thread::sleep(Duration::from_millis(120));
+            shared.wait_until_dirty_or_timeout(Duration::from_millis(120));
             continue;
         }
 
@@ -354,7 +426,7 @@ fn run_loop(shared: Arc<SharedState>) {
                 }
             }
             shared.fps_x10.store(0, Ordering::Relaxed);
-            thread::sleep(Duration::from_millis(80));
+            shared.wait_until_dirty_or_timeout(Duration::from_millis(80));
             continue;
         }
 
@@ -482,7 +554,7 @@ fn run_loop(shared: Arc<SharedState>) {
         let elapsed_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
         let sleep_ms = (frame_budget_ms - elapsed_ms).round() as i64;
         if sleep_ms > 0 {
-            thread::sleep(Duration::from_millis(sleep_ms as u64));
+            shared.wait_until_dirty_or_timeout(Duration::from_millis(sleep_ms as u64));
         }
     }
 
@@ -597,5 +669,101 @@ fn update_preview(shared: &SharedState, colors: &[RgbColor], total_leds: usize) 
             let n = colors.len().min(guard.len());
             guard[..n].copy_from_slice(&colors[..n]);
         }
+    }
+}
+
+fn next_power_toggle_mode(current: LightMode, is_schedule_off: bool) -> LightMode {
+    if is_schedule_off || current == LightMode::Off {
+        LightMode::StaticColor
+    } else {
+        LightMode::Off
+    }
+}
+
+fn next_hardware_mode(current: LightMode, was_schedule_off: bool) -> LightMode {
+    if was_schedule_off {
+        return LightMode::ScreenSync;
+    }
+    match current {
+        LightMode::ScreenSync => LightMode::StaticColor,
+        LightMode::StaticColor => LightMode::Effect,
+        LightMode::Effect | LightMode::AudioReactive | LightMode::Off => LightMode::ScreenSync,
+    }
+}
+
+fn next_audio_visualizer(current: AudioVisualizerKind) -> AudioVisualizerKind {
+    match current {
+        AudioVisualizerKind::SpectrumEdge => AudioVisualizerKind::BassPulse,
+        AudioVisualizerKind::BassPulse => AudioVisualizerKind::SymmetricVu,
+        AudioVisualizerKind::SymmetricVu => AudioVisualizerKind::SpectrumEdge,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn power_toggle_turns_off_and_restores_to_static_color() {
+        assert_eq!(
+            next_power_toggle_mode(LightMode::ScreenSync, false),
+            LightMode::Off
+        );
+        assert_eq!(
+            next_power_toggle_mode(LightMode::StaticColor, false),
+            LightMode::Off
+        );
+        assert_eq!(
+            next_power_toggle_mode(LightMode::Off, false),
+            LightMode::StaticColor
+        );
+        assert_eq!(
+            next_power_toggle_mode(LightMode::ScreenSync, true),
+            LightMode::StaticColor
+        );
+    }
+
+    #[test]
+    fn hardware_mode_button_cycles_three_main_modes() {
+        assert_eq!(
+            next_hardware_mode(LightMode::ScreenSync, false),
+            LightMode::StaticColor
+        );
+        assert_eq!(
+            next_hardware_mode(LightMode::StaticColor, false),
+            LightMode::Effect
+        );
+        assert_eq!(
+            next_hardware_mode(LightMode::Effect, false),
+            LightMode::ScreenSync
+        );
+        assert_eq!(
+            next_hardware_mode(LightMode::AudioReactive, false),
+            LightMode::ScreenSync
+        );
+        assert_eq!(
+            next_hardware_mode(LightMode::Off, false),
+            LightMode::ScreenSync
+        );
+        assert_eq!(
+            next_hardware_mode(LightMode::StaticColor, true),
+            LightMode::ScreenSync
+        );
+    }
+
+    #[test]
+    fn hardware_music_button_cycles_visualizers() {
+        assert_eq!(
+            next_audio_visualizer(AudioVisualizerKind::SpectrumEdge),
+            AudioVisualizerKind::BassPulse
+        );
+        assert_eq!(
+            next_audio_visualizer(AudioVisualizerKind::BassPulse),
+            AudioVisualizerKind::SymmetricVu
+        );
+        assert_eq!(
+            next_audio_visualizer(AudioVisualizerKind::SymmetricVu),
+            AudioVisualizerKind::SpectrumEdge
+        );
     }
 }
