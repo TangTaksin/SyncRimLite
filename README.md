@@ -29,14 +29,14 @@ Built in **Rust** with `egui` (`eframe`), direct DXGI Desktop Duplication, WASAP
   - System Tray icon with quick mode switching and live LED monitor preview when open.
   - **Auto Sleep** turns LEDs off automatically when the display powers down, session locks, or PC suspends.
   - Optional **Auto Schedule** (daily ON/OFF timer, e.g. `19:00–06:00`) with manual override.
-  - **Global Hotkeys** and optional **Run at Windows Startup** (`--minimized`).
+  - **Global Hotkeys**, **Start Minimized to System Tray**, and optional **Run at Windows Startup**.
 
 ---
 
 ## Supported Hardware
 
 - **ROBOBLOQ SyncLight** USB HID LED controllers (`VID: 1A86`, `PID: FE07`, Interface `MI_00`), supporting 1–254 addressable LEDs.
-- **Default LED Layout:** Configured out of the box for a typical 27" 3-sided 65-LED strip (`Left: 17`, `Top: 31`, `Right: 17`, `Bottom: 0`, Counter-Clockwise `Right → Top → Left`, `RGB`). Adjust your layout anytime in **Settings & Schedule**.
+- **Default LED Layout:** Configured out of the box for a typical 27" 3-sided 65-LED strip (`Left: 17`, `Top: 31`, `Right: 17`, `Bottom: 0`, Counter-Clockwise `Right → Top → Left`, `RGB`). Adjust your layout anytime in **Settings**.
 
 > **Note:** Close the official SyncLight app or any other controller software before launching SyncRimLite so nothing competes for the USB HID device.
 
@@ -50,17 +50,7 @@ Built in **Rust** with `egui` (`eframe`), direct DXGI Desktop Duplication, WASAP
 | `Ctrl + Alt + S` | Toggle Screen Sync / Static Color |
 | `Ctrl + Alt + A` | Toggle Audio Reactive / Screen Sync |
 
-Global hotkeys can be enabled or disabled in **Settings & Schedule**.
-
----
-
-## CLI Options
-
-```powershell
-SyncRimLite.exe --minimized   # Launch hidden in the System Tray
-SyncRimLite.exe --version     # Print application name and version (-v also supported)
-SyncRimLite.exe --self-test   # Probe HID device, DXGI availability, protocol packet, and RAM usage
-```
+Global hotkeys can be enabled or disabled in **Settings**.
 
 ---
 

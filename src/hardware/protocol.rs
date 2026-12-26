@@ -95,6 +95,7 @@ impl SyncLightProtocol {
         }
     }
 
+    #[cfg(test)]
     pub fn build_sync_screen_frame(&self, leds: &[RgbColor], clear_unused_tail: bool) -> Vec<u8> {
         let mut tmp = [0u8; MAX_SYNC_SCREEN_PACKET_LENGTH];
         let len = self.write_sync_screen_frame(leds, clear_unused_tail, &mut tmp);

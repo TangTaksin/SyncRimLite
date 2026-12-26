@@ -27,8 +27,6 @@ pub const SYNC_LIGHT_PID: u16 = 0xFE07;
 #[derive(Debug, Clone)]
 pub struct HidDeviceCandidate {
     pub device_path: String,
-    pub vendor_id: u16,
-    pub product_id: u16,
     pub output_report_length: usize,
     pub input_report_length: usize,
 }
@@ -154,8 +152,6 @@ pub fn enumerate_sync_light_devices() -> Vec<HidDeviceCandidate> {
 
                 results.push(HidDeviceCandidate {
                     device_path: path,
-                    vendor_id: attrs.VendorID,
-                    product_id: attrs.ProductID,
                     output_report_length: out_len,
                     input_report_length: in_len,
                 });

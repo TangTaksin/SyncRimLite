@@ -9,21 +9,16 @@ mod system;
 mod ui;
 
 use std::ffi::OsStr;
-use std::mem::size_of;
 use std::os::windows::ffi::OsStrExt;
 use std::sync::Arc;
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
-use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
-use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-use windows::Win32::System::Threading::{CreateMutexW, GetCurrentProcess};
+use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION, MB_OK};
 
-use crate::capture::DxgiScreenCapturer;
 use crate::engine::LightEngine;
-use crate::hardware::{enumerate_sync_light_devices, SyncLightProtocol};
-use crate::models::{AppConfig, AppInfo, RgbColor};
+use crate::models::{AppConfig, AppInfo};
 use crate::system::{daemon_host, startup};
 
 fn to_wide_null(s: &str) -> Vec<u16> {
@@ -33,49 +28,6 @@ fn to_wide_null(s: &str) -> Vec<u16> {
         .collect()
 }
 
-fn attach_parent_console_if_available() {
-    unsafe {
-        let _ = AttachConsole(ATTACH_PARENT_PROCESS);
-    }
-}
-
-fn current_ram_mb() -> f64 {
-    unsafe {
-        let mut pmc = PROCESS_MEMORY_COUNTERS {
-            cb: size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
-            ..Default::default()
-        };
-        if GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb).is_ok() {
-            pmc.WorkingSetSize as f64 / (1024.0 * 1024.0)
-        } else {
-            0.0
-        }
-    }
-}
-
-fn run_self_test() {
-    println!("APP={}", AppInfo::name_with_version());
-    let devices = enumerate_sync_light_devices();
-    println!("HID_COUNT={}", devices.len());
-    for d in &devices {
-        println!(
-            "HID_DEV=VID:{:04X} PID:{:04X} OutLen:{} InLen:{} Path:{}",
-            d.vendor_id, d.product_id, d.output_report_length, d.input_report_length, d.device_path
-        );
-    }
-
-    let mut dxgi = DxgiScreenCapturer::new();
-    dxgi.ensure_initialized(0);
-    println!("DXGI_OK={}", dxgi.using_dxgi());
-
-    let proto = SyncLightProtocol::new();
-    let test_leds = [RgbColor::new(255, 150, 0); 65];
-    let pkt = proto.build_sync_screen_frame(&test_leds, true);
-    let hex: String = pkt.iter().map(|b| format!("{b:02X}")).collect();
-    println!("PROTO_LEN={} HEX={}", pkt.len(), hex);
-    println!("RAM_MB={:.1}", current_ram_mb());
-}
-
 fn parse_ui_port(args: &[String]) -> Option<u16> {
     let idx = args.iter().position(|a| a.eq_ignore_ascii_case("--ui"))?;
     args.get(idx + 1)?.parse::<u16>().ok()
@@ -83,21 +35,6 @@ fn parse_ui_port(args: &[String]) -> Option<u16> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-
-    if args
-        .iter()
-        .any(|a| a.eq_ignore_ascii_case("--version") || a.eq_ignore_ascii_case("-v"))
-    {
-        attach_parent_console_if_available();
-        println!("{}", AppInfo::name_with_version());
-        return;
-    }
-
-    if args.iter().any(|a| a.eq_ignore_ascii_case("--self-test")) {
-        attach_parent_console_if_available();
-        run_self_test();
-        return;
-    }
 
     // On-demand egui UI child process (skips single-instance mutex)
     if let Some(port) = parse_ui_port(&args) {
